@@ -88,6 +88,7 @@ class InferenceIntegrationTests(unittest.TestCase):
             'CLASSIFIED_FOLDER_A': str(self.root / 'model-a'),
             'CLASSIFIED_FOLDER_B': str(self.root / 'model-b'),
             'UPLOAD_FOLDER': str(self.root / 'uploads'),
+            'STATIC_FOLDER': str(self.root / 'static'),
             'RESULTS_CSV': str(self.root / 'results.csv'),
             'TESTING': True,
             'SECRET_KEY': 'fixture-key',
@@ -142,6 +143,35 @@ class InferenceIntegrationTests(unittest.TestCase):
             serializer = self.module.app.session_interface.get_signing_serializer(self.module.app)
             messages = serializer.loads(cookies['session'].value)['_flashes']
             self.assertTrue(any(kind == 'warning' and 'Model A failed' in message for kind, message in messages))
+
+    def test_sample_route_reports_model_failure_and_preserves_successful_details(self):
+        sample_folder = self.root / 'static' / 'originals'
+        sample_folder.mkdir(parents=True)
+        (sample_folder / 'fixture.png').write_bytes(self.image.read_bytes())
+        self.module.init_csv()
+        bad, good = Mock(), Mock()
+        bad.json.return_value = {'predictions': [{}]}
+        good.json.return_value = response([], [], [])
+        with patch.object(self.module.requests, 'post', side_effect=[bad, good]) as post:
+            client = Client(self.module.app, Response)
+            result = client.get('/inference?sample=fixture.png', follow_redirects=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(post.call_count, 2)
+        self.assertIn('Model A failed to process the image.', result.get_data(as_text=True))
+        self.assertNotIn('Model B failed', result.get_data(as_text=True))
+        files = list((self.root / 'details').glob('*.json'))
+        self.assertEqual(len(files), 1)
+        self.assertTrue(files[0].name.endswith('_model_b.json'))
+        self.assertEqual(json.loads(files[0].read_text()), [])
+
+    def test_unavailable_sample_reports_error_without_calling_models(self):
+        with patch.object(self.module.requests, 'post') as post:
+            client = Client(self.module.app, Response)
+            result = client.get('/inference?sample=missing.png', follow_redirects=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('Sample image is unavailable.', result.get_data(as_text=True))
+        post.assert_not_called()
+        self.assertFalse((self.root / 'uploads').exists())
 
 
 if __name__ == '__main__':

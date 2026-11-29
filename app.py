@@ -4,6 +4,7 @@ import csv
 import time
 import uuid
 import logging
+import shutil
 import json
 import sys
 import platform
@@ -265,6 +266,27 @@ def save_results(image_id, original_filename, original_filepath, file_size, mode
         logging.error(f"Failed to append results for image_id {image_id} to CSV {csv_path}: {e}", exc_info=True)
     except Exception as e:
         logging.error(f"Unexpected error saving results summary for image_id {image_id}: {e}", exc_info=True)
+
+def finish_inference(image_id, original_filename, original_filepath):
+    """Compare both models and show the outcome after redirecting to results."""
+    file_size = os.path.getsize(original_filepath)
+    model_a = process_image_with_model(
+        original_filepath, TF_SERVING_URL_MODEL_A, app.config['CLASSIFIED_FOLDER_A'], image_id, 'model_a',
+    )
+    model_b = process_image_with_model(
+        original_filepath, TF_SERVING_URL_MODEL_B, app.config['CLASSIFIED_FOLDER_B'], image_id, 'model_b',
+    )
+    save_results(image_id, original_filename, original_filepath, file_size, model_a, model_b)
+
+    failed = [name for name, data in (('Model A', model_a), ('Model B', model_b))
+              if not data['success']]
+    if failed:
+        flash(' '.join(f'{name} failed to process the image.' for name in failed), 'warning')
+    else:
+        flash(f"Image processed. Model A found {model_a['detection_count']} objects, "
+              f"Model B found {model_b['detection_count']}.", 'success')
+    return redirect(url_for('results', id=image_id))
+
 
 def get_static_url(filepath):
     """Converts a file system path within the static folder to a web-accessible static URL."""
@@ -547,19 +569,16 @@ def inference():
     if request.method == 'GET' and 'sample' in request.args:
         sample_filename = request.args.get('sample')
         sample_path = bundled_sample(sample_filename)
-        if sample_path is not None:
-            image_id = str(uuid.uuid4())
-            original_filename = secure_filename(sample_filename)
-            file_extension = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else 'jpg'
-            destination_filename = f"{image_id}.{file_extension}"
-            destination_path = os.path.join(app.config['UPLOAD_FOLDER'], destination_filename)
-            import shutil
-            shutil.copy2(sample_path, destination_path)
-            model_a_results = process_image_with_model(destination_path, TF_SERVING_URL_MODEL_A, app.config['CLASSIFIED_FOLDER_A'], image_id, "model_a")
-            model_b_results = process_image_with_model(destination_path, TF_SERVING_URL_MODEL_B, app.config['CLASSIFIED_FOLDER_B'], image_id, "model_b")
-            file_size = os.path.getsize(destination_path)
-            save_results(image_id, original_filename, destination_path, file_size, model_a_results, model_b_results)
-            return redirect(url_for('results', id=image_id))
+        if sample_path is None:
+            flash('Sample image is unavailable.', 'error')
+            return redirect(url_for('index'))
+        image_id = str(uuid.uuid4())
+        original_filename = secure_filename(sample_filename)
+        file_extension = sample_filename.rsplit('.', 1)[1].lower()
+        destination_path = os.path.join(app.config['UPLOAD_FOLDER'], f"{image_id}.{file_extension}")
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        shutil.copy2(sample_path, destination_path)
+        return finish_inference(image_id, original_filename, destination_path)
 
     image_id = str(uuid.uuid4())
     if 'file' not in request.files or request.files['file'].filename == '':
@@ -573,22 +592,7 @@ def inference():
         original_filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
         file.save(original_filepath)
-        file_size = os.path.getsize(original_filepath)
-        model_a_results = process_image_with_model(original_filepath, TF_SERVING_URL_MODEL_A, app.config['CLASSIFIED_FOLDER_A'], image_id, "model_a")
-        model_b_results = process_image_with_model(original_filepath, TF_SERVING_URL_MODEL_B, app.config['CLASSIFIED_FOLDER_B'], image_id, "model_b")
-        save_results(image_id, original_filename, original_filepath, file_size, model_a_results, model_b_results)
-        a_ok = model_a_results.get('success', False)
-        b_ok = model_b_results.get('success', False)
-        a_dets = model_a_results.get('detection_count', 0)
-        b_dets = model_b_results.get('detection_count', 0)
-        if a_ok and b_ok:
-            flash(f"Image processed. Model A found {a_dets} objects, Model B found {b_dets}.", 'success')
-        else:
-            errors = []
-            if not a_ok: errors.append(f"Model A failed: {model_a_results.get('error', 'Unknown error')}")
-            if not b_ok: errors.append(f"Model B failed: {model_b_results.get('error', 'Unknown error')}")
-            flash(f"Errors: {'; '.join(errors)}.", 'warning')
-        return redirect(url_for('results', id=image_id))
+        return finish_inference(image_id, original_filename, original_filepath)
 
     flash('File type not allowed.', 'error')
     return redirect(url_for('index'))

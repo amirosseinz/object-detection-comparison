@@ -24,7 +24,9 @@ The Git checkout includes SavedModel graphs and label maps. It requires matching
 
 The inference path requires one TensorFlow Serving prediction object with equally sized `detection_boxes`, `detection_scores` and `detection_classes` arrays. Active detections require finite, ordered box coordinates, probability scores and integer class IDs. Optional `num_detections` limits processing to the active entries, excluding padding. A valid response with zero detections succeeds. Missing fields, inconsistent array lengths and invalid values return a failed inference and the upload route displays a model failure warning.
 
-Run the response and upload-route regression tests with `python -m unittest test_inference_response -v` in an environment with the Flask application dependencies. These tests use generated fixture images and mocked model responses. Live validation with the complete trained weights remains separate. The legacy CSV continues to contain timings without model success flags.
+Uploads and direct sample requests both show which model failed after redirecting to the results page. An unavailable sample returns to the upload page with an error and skips inference.
+
+Run the response and route regression tests with `python -m unittest test_inference_response -v` in an environment with the Flask application dependencies. These tests use generated fixture images and mocked model responses. Live validation with the complete trained weights remains separate. The legacy CSV continues to contain timings without model success flags.
 
 ```bash
 docker compose up --build
