@@ -1,4 +1,13 @@
 {
+  "by_original_content": {
+    "content_mapping_sha256": "00f69f6117157c192bef979c4444e817771a2baaf34af01de7c076f6a9488728",
+    "distinct_file_contents": 25,
+    "largest_group_requests": 8,
+    "median_of_group_median_gaps_b_minus_a_seconds": -0.060091,
+    "model_a_faster_groups": 11,
+    "model_b_faster_groups": 14,
+    "ties": 0
+  },
   "csv_sha256": "c2583de2a759b349aac244560aa95bcb2c5968e5c2a2d0d6a7d817c5c990fcb2",
   "distinct_original_filenames": 13,
   "faster_rcnn_model_b": {

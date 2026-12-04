@@ -5,7 +5,7 @@ A Flask application for uploading one image, running it against two TensorFlow S
 ## What the repository can reproduce
 
 ```bash
-python benchmark_logs.py
+python benchmark_logs.py --originals originals
 ```
 
 This command summarises the bundled CSV without running either model. The recorded sample contains 41 requests and 13 distinct original filenames.
@@ -17,6 +17,10 @@ This command summarises the bundled CSV without running either model. The record
 | Requests where it was faster | 23 | 18 |
 
 The median within-request difference (Faster R-CNN minus SSD) is 0.056 seconds. The timings cover image preparation, HTTP inference and result processing. They include an unknown mix of warm and cold requests. The CSV has no per-model success flag or hardware metadata, and filenames repeat. These results characterise the historical log, with no claim about model-only speed, accuracy or behaviour on new data. [Recorded counts and input hash](benchmark_results.json).
+
+With `--originals`, the script matches every row to a bundled file using the saved basename and recorded file size, then groups the requests by the file's SHA-256. The 41 requests represent 25 distinct file contents, and one file accounts for 8 requests. Giving every group equal weight, the median of the within-group median differences is **−0.060 s**. Faster R-CNN has the lower median paired time in 14 groups and SSD in 11. The direction changes when repeated requests stop carrying extra weight.
+
+The groups describe exact files. Re-encoded copies may form separate groups, and the historical log recorded no file hash to authenticate the original at request time. The report includes a hash of the current request-to-content mapping. Omit `--originals` for the CSV-only summary.
 
 ## Run inference with model weights
 
