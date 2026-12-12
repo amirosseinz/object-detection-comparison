@@ -35,6 +35,7 @@ Run the response and route regression tests with `python -m unittest test_infere
 ```bash
 docker compose up --build
 curl http://localhost/health
+curl -f http://localhost/ready
 curl -F file=@wildlife.jpg http://localhost/inference
 ```
 

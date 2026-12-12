@@ -11,6 +11,7 @@ import platform
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 from flask import Flask, request, render_template, redirect, url_for, jsonify, flash, send_from_directory, g
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
@@ -143,24 +144,31 @@ def get_font(size=15):
 
 # --- TensorFlow Serving Health Check ---
 def check_tf_serving_health():
-    """Check if TensorFlow Serving endpoints are reachable."""
+    """Check the configured model or version using TensorFlow Serving's status API."""
     health_status = {'model_a': False, 'model_b': False}
-    
-    # Extract base URLs (remove /v1/models/... part for health check)
-    model_a_base = TF_SERVING_URL_MODEL_A.rsplit('/v1/models/', 1)[0]
-    model_b_base = TF_SERVING_URL_MODEL_B.rsplit('/v1/models/', 1)[0]
-    
-    for name, base_url in [('model_a', model_a_base), ('model_b', model_b_base)]:
+    predict_suffix = ':predict'
+    for name, predict_url in [('model_a', TF_SERVING_URL_MODEL_A), ('model_b', TF_SERVING_URL_MODEL_B)]:
         try:
-            response = requests.get(f"{base_url}/v1/models/{'ssd' if name == 'model_a' else 'faster_rcnn'}", timeout=5)
-            if response.status_code == 200:
-                health_status[name] = True
-                logger.info(f"TF Serving {name} is healthy")
-            else:
+            endpoint = urlsplit(predict_url)
+            if not endpoint.path.endswith(predict_suffix):
+                logger.warning("TF Serving %s is missing a :predict endpoint", name)
+                continue
+            status_url = endpoint._replace(path=endpoint.path[:-len(predict_suffix)], fragment='').geturl()
+            response = requests.get(status_url, timeout=5)
+            if response.status_code != 200:
                 logger.warning(f"TF Serving {name} returned status {response.status_code}")
-        except requests.exceptions.RequestException as e:
-            logger.warning(f"TF Serving {name} is unreachable: {e}")
-    
+                continue
+            body = response.json()
+            versions = body.get('model_version_status') if isinstance(body, dict) else None
+            health_status[name] = isinstance(versions, list) and any(
+                isinstance(version, dict) and version.get('state') == 'AVAILABLE'
+                and isinstance(version.get('status', {}), dict)
+                and version.get('status', {}).get('error_code', 'OK') == 'OK'
+                for version in versions
+            )
+        except (requests.exceptions.RequestException, ValueError) as error:
+            logger.warning("TF Serving %s status check failed: %s", name, type(error).__name__)
+
     return health_status
 
 # --- Setup: Create directories and CSV ---
@@ -700,6 +708,20 @@ def health_check():
     }
     # Return 200 even if TF Serving is down (app itself is healthy)
     return jsonify(status), 200
+
+
+@app.route('/ready')
+def readiness_check():
+    """Return 503 until both detectors report an available model."""
+    tf_health = check_tf_serving_health()
+    ready = all(tf_health.values())
+    return jsonify(
+        status='ready' if ready else 'not_ready',
+        tf_serving={
+            'model_a_available': tf_health['model_a'],
+            'model_b_available': tf_health['model_b'],
+        },
+    ), 200 if ready else 503
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=80, debug=False)

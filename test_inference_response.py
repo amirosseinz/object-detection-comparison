@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
@@ -105,6 +105,49 @@ class InferenceIntegrationTests(unittest.TestCase):
             return self.module.process_image_with_model(
                 str(self.image), 'http://model.test/predict', str(self.root / 'output'), 'fixture', 'model_a',
             )
+
+    def test_readiness_uses_configured_model_names_and_versions(self):
+        ready = Mock(status_code=200)
+        ready.json.return_value = {'model_version_status': [
+            {'version': '7', 'state': 'AVAILABLE', 'status': {'error_code': 'OK'}},
+        ]}
+        with patch.multiple(self.module,
+                            TF_SERVING_URL_MODEL_A='http://a.test/v1/models/renamed/versions/7:predict',
+                            TF_SERVING_URL_MODEL_B='http://b.test/v1/models/other/labels/live:predict'), \
+                patch.object(self.module.requests, 'get', return_value=ready) as get:
+            result = Client(self.module.app, Response).get('/ready')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json, {'status': 'ready', 'tf_serving': {
+            'model_a_available': True, 'model_b_available': True,
+        }})
+        self.assertEqual(get.call_args_list, [
+            call('http://a.test/v1/models/renamed/versions/7', timeout=5),
+            call('http://b.test/v1/models/other/labels/live', timeout=5),
+        ])
+
+    def test_readiness_blocks_when_a_model_is_loading_or_unreachable(self):
+        ready = Mock(status_code=200)
+        ready.json.return_value = {'model_version_status': [{'state': 'AVAILABLE'}]}
+        loading = Mock(status_code=200)
+        loading.json.return_value = {'model_version_status': [{'state': 'LOADING'}]}
+        malformed = Mock(status_code=200)
+        malformed.json.side_effect = ValueError('invalid JSON')
+        failed = Mock(status_code=200)
+        failed.json.return_value = {'model_version_status': [
+            {'state': 'AVAILABLE', 'status': {'error_code': 'INTERNAL'}},
+        ]}
+        client = Client(self.module.app, Response)
+        expected = {'model_a_available': True, 'model_b_available': False}
+        for unavailable in (loading, malformed, failed, self.module.requests.exceptions.Timeout()):
+            with self.subTest(unavailable=unavailable), patch.object(
+                self.module.requests, 'get', side_effect=[ready, unavailable, ready, unavailable],
+            ):
+                readiness = client.get('/ready')
+                self.assertEqual(readiness.status_code, 503)
+                self.assertEqual(readiness.json, {'status': 'not_ready', 'tf_serving': expected})
+                health = client.get('/health')
+                self.assertEqual(health.status_code, 200)
+                self.assertEqual(health.json['tf_serving'], expected)
 
     def test_malformed_response_cannot_create_successful_detection_details(self):
         result = self.process({'predictions': [{}]})

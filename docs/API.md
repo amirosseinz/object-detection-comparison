@@ -9,24 +9,22 @@ This document describes the API endpoints available in the Object Detection Comp
 
 ## Endpoints
 
-### Health Check
+### Health and Readiness
 
-Check if the application and TensorFlow Serving containers are healthy.
+Use `/health` to check that Flask is responding. It returns HTTP 200 with per-model availability and a timestamp, even when a detector is unavailable. Use `/ready` before sending comparison traffic.
 
 ```http
-GET /health
+GET /ready
 ```
 
 #### Response
 
 ```json
 {
-  "status": "healthy",
-  "timestamp": "2024-01-15T10:30:00.000Z",
-  "services": {
-    "flask": "healthy",
-    "tf_serving_a": "healthy",
-    "tf_serving_b": "healthy"
+  "status": "ready",
+  "tf_serving": {
+    "model_a_available": true,
+    "model_b_available": true
   }
 }
 ```
@@ -35,8 +33,10 @@ GET /health
 
 | Code | Description |
 |------|-------------|
-| 200 | All services healthy |
-| 503 | One or more services unavailable |
+| 200 | Both configured models report an available version |
+| 503 | At least one configured model is unavailable or its status cannot be read |
+
+The check uses the [TensorFlow Serving model status API](https://www.tensorflow.org/tfx/serving/api_rest#model_status_api) for the configured model name and any version or label in its prediction URL. A status check leaves prediction signatures and inference quality untested.
 
 ---
 
