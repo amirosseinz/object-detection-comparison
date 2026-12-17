@@ -1,3 +1,4 @@
+import csv
 import io
 import json
 import logging
@@ -105,6 +106,44 @@ class InferenceIntegrationTests(unittest.TestCase):
             return self.module.process_image_with_model(
                 str(self.image), 'http://model.test/predict', str(self.root / 'output'), 'fixture', 'model_a',
             )
+
+    def write_mixed_results(self):
+        self.module.init_csv()
+        rows = [
+            ['new', '2025-04-23 13:02:00.000000', 'new.png', '/app/originals/new.png',
+             150, '', 1.5, 0, '', 2.0, 0],
+            ['bad-number', '2025-04-23 13:01:00.000000', 'bad-number.png', '/app/originals/bad-number.png',
+             130, '', 'invalid', 0, '', 2.0, 0],
+            ['bad-date', 'invalid', 'bad-date.png', '/app/originals/bad-date.png',
+             140, '', 1.25, 0, '', 2.0, 0],
+            ['old', '2025-04-23 13:00:00.000000', 'old.png', '/app/originals/old.png',
+             120, '', 1.25, 0, '', 2.0, 0],
+            ['truncated', '2025-04-23 13:03:00.000000', 'truncated.png'],
+        ]
+        with (self.root / 'results.csv').open('a', encoding='utf-8', newline='') as file:
+            csv.writer(file).writerows(rows)
+
+    def test_comparison_route_keeps_valid_results_readable_after_bad_rows(self):
+        self.write_mixed_results()
+        client = Client(self.module.app, Response)
+        for image_id, size, elapsed in (('old', 120, 1.25), ('new', 150, 1.5)):
+            with self.subTest(image_id=image_id):
+                result = client.get(f'/api/comparison/{image_id}')
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json['image']['file_size'], size)
+                self.assertEqual(result.json['inferences']['model_a']['inference_time'], elapsed)
+        for image_id in ('bad-number', 'bad-date', 'truncated'):
+            with self.subTest(image_id=image_id):
+                self.assertEqual(client.get(f'/api/comparison/{image_id}').status_code, 404)
+
+    def test_recent_results_skip_bad_rows_and_keep_chronological_order(self):
+        self.write_mixed_results()
+        result = Client(self.module.app, Response).get('/results')
+        self.assertEqual(result.status_code, 200)
+        body = result.get_data(as_text=True)
+        self.assertLess(body.index('new.png'), body.index('old.png'))
+        for filename in ('bad-number.png', 'bad-date.png', 'truncated.png'):
+            self.assertNotIn(filename, body)
 
     def test_readiness_uses_configured_model_names_and_versions(self):
         ready = Mock(status_code=200)

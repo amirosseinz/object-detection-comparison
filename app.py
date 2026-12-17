@@ -496,26 +496,36 @@ def get_image_result_data(image_id=None):
 
     results, found_specific = [], None
     try:
-        with open(csv_path, 'r', encoding='utf-8') as csvfile:
+        with open(csv_path, 'r', encoding='utf-8', newline='') as csvfile:
             reader = csv.DictReader(csvfile)
             if not reader.fieldnames:
                 return None if image_id else []
 
             for row in reader:
-                row_data = {k: row.get(k, '') for k in reader.fieldnames}
-                row_data['file_size'] = int(row.get('file_size') or 0)
-                row_data['model_a_inference_time'] = float(row.get('model_a_inference_time') or 0.0)
-                row_data['model_a_detection_count'] = int(row.get('model_a_detection_count') or 0)
-                row_data['model_b_inference_time'] = float(row.get('model_b_inference_time') or 0.0)
-                row_data['model_b_detection_count'] = int(row.get('model_b_detection_count') or 0)
+                current_image_id = row.get('image_id')
+                if image_id and current_image_id != image_id:
+                    continue
+                if not current_image_id or None in row or None in row.values():
+                    logger.warning("Skipping incomplete result CSV row ending at line %d", reader.line_num)
+                    continue
+                try:
+                    timestamp = datetime.strptime(row['timestamp'], '%Y-%m-%d %H:%M:%S.%f')
+                    row_data = dict(row)
+                    row_data['file_size'] = int(row.get('file_size') or 0)
+                    row_data['model_a_inference_time'] = float(row.get('model_a_inference_time') or 0.0)
+                    row_data['model_a_detection_count'] = int(row.get('model_a_detection_count') or 0)
+                    row_data['model_b_inference_time'] = float(row.get('model_b_inference_time') or 0.0)
+                    row_data['model_b_detection_count'] = int(row.get('model_b_detection_count') or 0)
+                except (KeyError, ValueError):
+                    logger.warning("Skipping invalid result CSV row ending at line %d", reader.line_num)
+                    continue
                 row_data['model_a_detections'] = []
                 row_data['model_b_detections'] = []
                 row_data['original_unique_filename'] = os.path.basename(row_data.get('original_filepath', ''))
                 row_data['model_a_processed_filename'] = os.path.basename(row_data.get('model_a_filepath', ''))
                 row_data['model_b_processed_filename'] = os.path.basename(row_data.get('model_b_filepath', ''))
 
-                current_image_id = row_data.get('image_id')
-                if image_id and current_image_id == image_id:
+                if image_id:
                     details_path_a = os.path.join(details_folder, f"{image_id}_model_a.json")
                     if os.path.exists(details_path_a):
                         with open(details_path_a, 'r', encoding='utf-8') as f_json_a:
@@ -525,8 +535,8 @@ def get_image_result_data(image_id=None):
                         with open(details_path_b, 'r', encoding='utf-8') as f_json_b:
                             row_data['model_b_detections'] = json.load(f_json_b)
                     found_specific = row_data
-
-                results.append(row_data)
+                else:
+                    results.append((timestamp, row_data))
 
     except Exception as e:
         logging.error(f"Error processing CSV {csv_path}: {e}", exc_info=True)
@@ -546,9 +556,8 @@ def get_image_result_data(image_id=None):
     if image_id:
         return generate_urls(found_specific) if found_specific else None
 
-    results.sort(key=lambda x: datetime.strptime(x.get('timestamp', '1970-01-01'), '%Y-%m-%d %H:%M:%S.%f'), reverse=True)
-    recent_results = results[:10]
-    return [generate_urls(item) for item in recent_results]
+    results.sort(key=lambda item: item[0], reverse=True)
+    return [generate_urls(item) for _, item in results[:10]]
 
 # --- Routes ---
 @app.route('/')

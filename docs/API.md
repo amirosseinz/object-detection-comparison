@@ -79,83 +79,11 @@ Redirects to `/results?id={image_id}` on success.
 
 ### View Results
 
-View detection results for a specific image.
+`GET /results?id={image_id}` renders the comparison as HTML. Omit `id` to see up to ten recent comparisons, newest first.
 
-```http
-GET /results?id={image_id}
-```
+`GET /api/comparison/{image_id}` returns a JSON object with `image` metadata and an `inferences` object containing `model_a` and `model_b`. Each model entry includes elapsed time, detection count, any annotated image URL, and saved detection details.
 
-#### Query Parameters
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `id` | string | No | UUID of the processed image |
-
-If `id` is not provided, displays recent results.
-
-#### Response
-
-HTML page with detection results, or JSON if `Accept: application/json` header is present:
-
-```json
-{
-  "image_id": "abc123-def456",
-  "original_filename": "test.jpg",
-  "timestamp": "2024-01-15 10:30:00",
-  "model_a": {
-    "inference_time": 0.152,
-    "detection_count": 5,
-    "detections": [
-      {
-        "class_name": "person",
-        "confidence": 0.95,
-        "bbox": [100, 150, 200, 300]
-      }
-    ]
-  },
-  "model_b": {
-    "inference_time": 0.445,
-    "detection_count": 7,
-    "detections": [...]
-  }
-}
-```
-
----
-
-### Get Recent Results
-
-Retrieve a list of recent detection results.
-
-```http
-GET /api/recent
-```
-
-#### Query Parameters
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `limit` | integer | 20 | Maximum number of results |
-| `offset` | integer | 0 | Number of results to skip |
-
-#### Response
-
-```json
-{
-  "results": [
-    {
-      "image_id": "abc123-def456",
-      "original_filename": "test.jpg",
-      "timestamp": "2024-01-15 10:30:00",
-      "model_a_detection_count": 5,
-      "model_b_detection_count": 7
-    }
-  ],
-  "total": 150,
-  "limit": 20,
-  "offset": 0
-}
-```
+Both routes skip incomplete rows and rows with invalid timestamps or unparseable numeric fields in the results CSV. A missing or skipped ID returns HTTP 404 from `/api/comparison/{image_id}`. The HTML page falls back to recent comparisons.
 
 ---
 
