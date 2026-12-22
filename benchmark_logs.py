@@ -41,13 +41,37 @@ def original_digest(row, originals, line):
     return digest.hexdigest()
 
 
-def benchmark(path, *, originals=None):
+def detail_status(row, model, details):
+    filename = f"{row['image_id']}_model_{model}.json"
+    path = details / filename
+    if path.name != filename or path.resolve().parent != details:
+        return "invalid"
+    try:
+        detections = json.loads(path.read_text(encoding="utf-8"))
+        expected = int(row.get(f"model_{model}_detection_count") or "")
+    except FileNotFoundError:
+        return "missing"
+    except (ValueError, OSError):
+        return "invalid"
+    if expected < 0 or not isinstance(detections, list) or not all(isinstance(item, dict) for item in detections):
+        return "invalid"
+    return "matching_count" if len(detections) == expected else "count_mismatch"
+
+
+def benchmark(path, *, originals=None, details=None):
     pairs = {}
     names = Counter()
     content_groups = defaultdict(list)
     content_by_id = {}
+    detail_counts = {model: dict.fromkeys(("matching_count", "count_mismatch", "missing", "invalid"), 0)
+                     for model in ("a", "b")}
+    matching_gaps = []
     if originals is not None:
         originals = originals.resolve()
+    if details is not None:
+        details = details.resolve()
+        if not details.is_dir():
+            raise ValueError("Archived details path must be an existing directory")
     with path.open(encoding="utf-8", newline="") as file:
         reader = csv.DictReader(file)
         for row in reader:
@@ -63,6 +87,12 @@ def benchmark(path, *, originals=None):
                 digest = original_digest(row, originals, reader.line_num)
                 content_groups[digest].append(b - a)
                 content_by_id[key] = digest
+            if details is not None:
+                statuses = {model: detail_status(row, model, details) for model in detail_counts}
+                for model, status in statuses.items():
+                    detail_counts[model][status] += 1
+                if all(status == "matching_count" for status in statuses.values()):
+                    matching_gaps.append(b - a)
     if not pairs:
         raise ValueError("The CSV contains no timing pairs.")
 
@@ -93,6 +123,15 @@ def benchmark(path, *, originals=None):
             "model_b_faster_groups": sum(gap < 0 for gap in gaps),
             "ties": sum(gap == 0 for gap in gaps),
         }
+    if details is not None:
+        report["archived_details"] = {
+            "model_a": detail_counts["a"],
+            "model_b": detail_counts["b"],
+            "requests_with_both_counts_matching": len(matching_gaps),
+            "median_paired_gap_b_minus_a_seconds": (
+                round(statistics.median(matching_gaps), 6) if matching_gaps else None
+            ),
+        }
     return report
 
 
@@ -102,9 +141,10 @@ def main():
         "--csv", type=Path, default=Path(__file__).with_name("detection_results.csv"),
     )
     parser.add_argument("--originals", type=Path, help="Also compare timings grouped by exact original file bytes")
+    parser.add_argument("--details", type=Path, help="Audit bundled detection counts and summarise matching timing pairs")
     args = parser.parse_args()
     try:
-        report = benchmark(args.csv, originals=args.originals)
+        report = benchmark(args.csv, originals=args.originals, details=args.details)
     except (ValueError, OSError) as error:
         parser.exit(2, f"Benchmark failed: {error}\n")
     print(json.dumps(report, indent=2, sort_keys=True))

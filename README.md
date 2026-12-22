@@ -22,6 +22,14 @@ With `--originals`, the script matches every row to a bundled file using the sav
 
 The groups describe exact files. Re-encoded copies may form separate groups, and the historical log recorded no file hash to authenticate the original at request time. The report includes a hash of the current request-to-content mapping. Omit `--originals` for the CSV-only summary.
 
+Audit the archived detection counts alongside the timings:
+
+```bash
+python benchmark_logs.py --details results_details
+```
+
+The audit compares the number of detection objects in each saved JSON file with the model's logged count. It separates missing files, invalid records, and count mismatches. An empty list matches a logged count of zero. Both models have matching counts for **26 of 41 requests**. The median paired gap is **−0.141 s** in that subset, compared with **+0.056 s** across the full log. Archive coverage may be selective. A count match only checks consistency between the saved files and the CSV.
+
 ## Run inference with model weights
 
 The Git checkout includes SavedModel graphs and label maps. It requires matching TensorFlow variable files to serve predictions. Install both complete SavedModels under `models/ssd/1/` and `models/faster_rcnn/1/`, including their `variables/` directories. Keep their output signatures and class IDs consistent with the app.
