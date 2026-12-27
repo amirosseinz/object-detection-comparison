@@ -226,6 +226,42 @@ class InferenceIntegrationTests(unittest.TestCase):
             messages = serializer.loads(cookies['session'].value)['_flashes']
             self.assertTrue(any(kind == 'warning' and 'Model A failed' in message for kind, message in messages))
 
+    def test_invalid_uploads_never_create_results(self):
+        png = self.image.read_bytes()
+        with patch.object(self.module.requests, 'post') as post:
+            client = Client(self.module.app, Response)
+            for payload, filename in ((b'plain text', 'text.png'),
+                                      (png[:len(png) // 2], 'partial.png'),
+                                      (png, 'mislabeled.jpg')):
+                with self.subTest(filename=filename):
+                    result = client.post('/inference', data={
+                        'file': (io.BytesIO(payload), filename),
+                    }, follow_redirects=True)
+                    self.assertEqual(result.status_code, 200)
+                    self.assertTrue('Upload a readable JPEG or PNG with the correct extension.'
+                                    in result.get_data(as_text=True), 'Missing upload validation message')
+            self.assertEqual(post.call_count, 0)
+        self.assertFalse((self.root / 'uploads').exists())
+        self.assertFalse((self.root / 'results.csv').exists())
+
+    def test_valid_jpeg_upload_rewinds_stream_before_saving(self):
+        self.module.init_csv()
+        image = io.BytesIO()
+        with self.module.Image.new('RGB', (20, 24), 'blue') as fixture:
+            fixture.save(image, format='JPEG')
+        expected = image.getvalue()
+        ok = Mock()
+        ok.json.return_value = response([], [], [])
+        with patch.object(self.module.requests, 'post', return_value=ok) as post:
+            result = Client(self.module.app, Response).post('/inference', data={
+                'file': (io.BytesIO(expected), 'fixture.JPEG'),
+            })
+        self.assertEqual(result.status_code, 302)
+        self.assertIn('/results?id=', result.headers['Location'])
+        self.assertEqual(post.call_count, 2)
+        saved, = (self.root / 'uploads').iterdir()
+        self.assertEqual(saved.read_bytes(), expected)
+
     def test_sample_route_reports_model_failure_and_preserves_successful_details(self):
         sample_folder = self.root / 'static' / 'originals'
         sample_folder.mkdir(parents=True)

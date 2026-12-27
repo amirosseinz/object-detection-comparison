@@ -605,6 +605,16 @@ def inference():
     file = request.files['file']
     if file and allowed_file(file.filename):
         original_filename = secure_filename(file.filename)
+        extension = file.filename.rsplit('.', 1)[1].lower()
+        image_format = 'JPEG' if extension in {'jpg', 'jpeg'} else extension.upper()
+        try:
+            with Image.open(file.stream, formats=[image_format]) as image:
+                image.load()
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+            flash('Upload a readable JPEG or PNG with the correct extension.', 'error')
+            return redirect(url_for('index'))
+        file.stream.seek(0)
+
         unique_filename = f"{image_id}_{original_filename}"
         original_filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_filename)
         os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)

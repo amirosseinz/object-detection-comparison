@@ -42,38 +42,9 @@ The check uses the [TensorFlow Serving model status API](https://www.tensorflow.
 
 ### Upload and Detect
 
-Upload an image and run detection with both models.
+`POST /inference` accepts a multipart form with an image in the `file` field. Use PNG with a `.png` extension or JPEG with a `.jpg` or `.jpeg` extension.
 
-```http
-POST /detect
-Content-Type: multipart/form-data
-```
-
-#### Request Body
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `file` | File | Yes | Image file (PNG, JPG, JPEG, GIF, BMP, WebP) |
-
-#### Response
-
-Redirects to `/results?id={image_id}` on success.
-
-#### Error Response
-
-```json
-{
-  "error": "No file provided"
-}
-```
-
-#### Status Codes
-
-| Code | Description |
-|------|-------------|
-| 302 | Redirect to results page |
-| 400 | Invalid request (no file, invalid format) |
-| 500 | Server error during processing |
+A readable image with the matching extension is saved and sent to both models. The route redirects to `/results?id={image_id}` with HTTP 302. An unreadable image or incorrect extension redirects to the upload page with a validation message before the file is saved or a comparison is recorded.
 
 ---
 
