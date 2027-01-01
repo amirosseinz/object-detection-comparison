@@ -111,14 +111,20 @@ class InferenceIntegrationTests(unittest.TestCase):
         self.module.init_csv()
         rows = [
             ['new', '2025-04-23 13:02:00.000000', 'new.png', '/app/originals/new.png',
-             150, '', 1.5, 0, '', 2.0, 0],
+             150, '', 1.5, 2, '', 2.0, 0],
             ['bad-number', '2025-04-23 13:01:00.000000', 'bad-number.png', '/app/originals/bad-number.png',
              130, '', 'invalid', 0, '', 2.0, 0],
             ['bad-date', 'invalid', 'bad-date.png', '/app/originals/bad-date.png',
              140, '', 1.25, 0, '', 2.0, 0],
             ['old', '2025-04-23 13:00:00.000000', 'old.png', '/app/originals/old.png',
-             120, '', 1.25, 0, '', 2.0, 0],
+             120, '', 1.25, 0, '', 2.0, 3],
             ['truncated', '2025-04-23 13:03:00.000000', 'truncated.png'],
+            ['blank-time', '2025-04-23 13:04:00.000000', 'blank-time.png', '/app/originals/blank-time.png',
+             150, '', '', 0, '', 2.0, 0],
+            ['nan-time', '2025-04-23 13:05:00.000000', 'nan-time.png', '/app/originals/nan-time.png',
+             150, '', 1.25, 0, '', 'NaN', 0],
+            ['negative-count', '2025-04-23 13:06:00.000000', 'negative-count.png', '/app/originals/negative-count.png',
+             150, '', 1.25, -1, '', 2.0, 0],
         ]
         with (self.root / 'results.csv').open('a', encoding='utf-8', newline='') as file:
             csv.writer(file).writerows(rows)
@@ -132,7 +138,7 @@ class InferenceIntegrationTests(unittest.TestCase):
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual(result.json['image']['file_size'], size)
                 self.assertEqual(result.json['inferences']['model_a']['inference_time'], elapsed)
-        for image_id in ('bad-number', 'bad-date', 'truncated'):
+        for image_id in ('bad-number', 'bad-date', 'truncated', 'blank-time', 'nan-time', 'negative-count'):
             with self.subTest(image_id=image_id):
                 self.assertEqual(client.get(f'/api/comparison/{image_id}').status_code, 404)
 
@@ -142,8 +148,22 @@ class InferenceIntegrationTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         body = result.get_data(as_text=True)
         self.assertLess(body.index('new.png'), body.index('old.png'))
-        for filename in ('bad-number.png', 'bad-date.png', 'truncated.png'):
-            self.assertNotIn(filename, body)
+        for stem in ('bad-number', 'bad-date', 'truncated', 'blank-time', 'nan-time', 'negative-count'):
+            self.assertNotIn(f'{stem}.png', body)
+
+    def test_dashboard_and_api_metrics_count_only_valid_comparison_rows(self):
+        self.write_mixed_results()
+        client = Client(self.module.app, Response)
+        result = client.get('/api/metrics')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json, {
+            'total_images': 2,
+            'model_a': {'avg_time': 1.375, 'total_detections': 2, 'avg_detections': 1.0},
+            'model_b': {'avg_time': 2.0, 'total_detections': 3, 'avg_detections': 1.5},
+        })
+        dashboard = client.get('/metrics')
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn('Aggregate statistics from 2 processed images', dashboard.get_data(as_text=True))
 
     def test_readiness_uses_configured_model_names_and_versions(self):
         ready = Mock(status_code=200)

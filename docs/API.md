@@ -54,21 +54,22 @@ A readable image with the matching extension is saved and sent to both models. T
 
 `GET /api/comparison/{image_id}` returns a JSON object with `image` metadata and an `inferences` object containing `model_a` and `model_b`. Each model entry includes elapsed time, detection count, any annotated image URL, and saved detection details.
 
-Both routes skip incomplete rows and rows with invalid timestamps or unparseable numeric fields in the results CSV. A missing or skipped ID returns HTTP 404 from `/api/comparison/{image_id}`. The HTML page falls back to recent comparisons.
+Both routes skip incomplete rows and rows with invalid timestamps, file sizes, inference times or detection counts in the results CSV. Inference times must be finite and nonnegative. File sizes and counts must be nonnegative integers. A missing or skipped ID returns HTTP 404 from `/api/comparison/{image_id}`. The HTML page falls back to recent comparisons.
 
 ---
 
 ### Metrics Dashboard
 
-View aggregated metrics and analytics.
+View the elapsed times and detection counts aggregated over valid comparison rows. Both model averages use the same rows. The historical log records elapsed time for each attempt, including attempts that failed.
 
 ```http
 GET /metrics
+GET /api/metrics
 ```
 
 #### Response
 
-HTML page with metrics dashboard, or JSON if `Accept: application/json`:
+`/metrics` renders the HTML dashboard. `/api/metrics` returns JSON:
 
 ```json
 {
@@ -76,26 +77,12 @@ HTML page with metrics dashboard, or JSON if `Accept: application/json`:
   "model_a": {
     "avg_time": 0.152,
     "avg_detections": 4.5,
-    "total_detections": 675,
-    "min_time": 0.098,
-    "max_time": 0.312,
-    "class_distribution": {
-      "person": 245,
-      "car": 180,
-      "dog": 120
-    }
+    "total_detections": 675
   },
   "model_b": {
     "avg_time": 0.445,
     "avg_detections": 6.2,
-    "total_detections": 930,
-    "min_time": 0.312,
-    "max_time": 0.678,
-    "class_distribution": {
-      "person": 320,
-      "car": 250,
-      "dog": 180
-    }
+    "total_detections": 930
   }
 }
 ```

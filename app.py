@@ -4,6 +4,7 @@ import csv
 import time
 import uuid
 import logging
+import math
 import shutil
 import json
 import sys
@@ -427,6 +428,34 @@ def process_image_with_model(image_filepath, model_url, output_folder, image_id,
         'details_saved': details_saved
     }
 
+def iter_comparison_rows(csvfile, image_id=None):
+    """Yield the parsed CSV rows used by both comparisons and aggregate metrics."""
+    reader = csv.DictReader(csvfile)
+    for row in reader:
+        current_image_id = row.get('image_id')
+        if image_id and current_image_id != image_id:
+            continue
+        if not current_image_id or None in row or None in row.values():
+            logger.warning("Skipping incomplete result CSV row ending at line %d", reader.line_num)
+            continue
+        try:
+            timestamp = datetime.strptime(row['timestamp'], '%Y-%m-%d %H:%M:%S.%f')
+            row['file_size'] = int(row['file_size'])
+            for model in ('model_a', 'model_b'):
+                time_key = f'{model}_inference_time'
+                count_key = f'{model}_detection_count'
+                row[time_key] = float(row[time_key])
+                row[count_key] = int(row[count_key])
+                if not math.isfinite(row[time_key]) or row[time_key] < 0 or row[count_key] < 0:
+                    raise ValueError("Invalid inference time or detection count")
+            if row['file_size'] < 0:
+                raise ValueError("Invalid original file size")
+        except (KeyError, ValueError):
+            logger.warning("Skipping invalid result CSV row ending at line %d", reader.line_num)
+            continue
+        yield timestamp, row
+
+
 def get_metrics():
     """Calculates and returns overall metrics from the CSV file."""
     csv_path = app.config['RESULTS_CSV']
@@ -435,37 +464,21 @@ def get_metrics():
         'model_a': {'avg_time': 0.0, 'total_detections': 0, 'avg_detections': 0.0},
         'model_b': {'avg_time': 0.0, 'total_detections': 0, 'avg_detections': 0.0}
     }
-    if not os.path.exists(csv_path) or os.path.getsize(csv_path) == 0:
-        logging.warning(f"Metrics CSV not found or empty at {csv_path}.")
-        return default_metrics
-
     total_a_time, total_b_time = 0.0, 0.0
     total_a_detections, total_b_detections = 0, 0
     valid_rows_count = 0
 
     try:
-        with open(csv_path, 'r', encoding='utf-8') as csvfile:
-            reader = csv.DictReader(csvfile)
-            required_fields = ['model_a_inference_time', 'model_b_inference_time',
-                               'model_a_detection_count', 'model_b_detection_count']
-            if not all(field in reader.fieldnames for field in required_fields):
-                logging.error(f"Metrics CSV missing required columns: {reader.fieldnames}")
-                return default_metrics
-
-            for row in reader:
-                try:
-                    a_time = float(row.get('model_a_inference_time', '0') or '0')
-                    b_time = float(row.get('model_b_inference_time', '0') or '0')
-                    a_det = int(row.get('model_a_detection_count', '0') or '0')
-                    b_det = int(row.get('model_b_detection_count', '0') or '0')
-                    total_a_time += a_time
-                    total_b_time += b_time
-                    total_a_detections += a_det
-                    total_b_detections += b_det
-                    valid_rows_count += 1
-                except ValueError as e:
-                    logging.warning(f"Invalid numeric data in row: {row}, error: {e}")
-    except Exception as e:
+        with open(csv_path, 'r', encoding='utf-8', newline='') as csvfile:
+            for _, row in iter_comparison_rows(csvfile):
+                total_a_time += row['model_a_inference_time']
+                total_b_time += row['model_b_inference_time']
+                total_a_detections += row['model_a_detection_count']
+                total_b_detections += row['model_b_detection_count']
+                valid_rows_count += 1
+    except FileNotFoundError:
+        return default_metrics
+    except (OSError, UnicodeError, csv.Error) as e:
         logging.error(f"Error calculating metrics: {e}", exc_info=True)
         return default_metrics
 
@@ -497,28 +510,7 @@ def get_image_result_data(image_id=None):
     results, found_specific = [], None
     try:
         with open(csv_path, 'r', encoding='utf-8', newline='') as csvfile:
-            reader = csv.DictReader(csvfile)
-            if not reader.fieldnames:
-                return None if image_id else []
-
-            for row in reader:
-                current_image_id = row.get('image_id')
-                if image_id and current_image_id != image_id:
-                    continue
-                if not current_image_id or None in row or None in row.values():
-                    logger.warning("Skipping incomplete result CSV row ending at line %d", reader.line_num)
-                    continue
-                try:
-                    timestamp = datetime.strptime(row['timestamp'], '%Y-%m-%d %H:%M:%S.%f')
-                    row_data = dict(row)
-                    row_data['file_size'] = int(row.get('file_size') or 0)
-                    row_data['model_a_inference_time'] = float(row.get('model_a_inference_time') or 0.0)
-                    row_data['model_a_detection_count'] = int(row.get('model_a_detection_count') or 0)
-                    row_data['model_b_inference_time'] = float(row.get('model_b_inference_time') or 0.0)
-                    row_data['model_b_detection_count'] = int(row.get('model_b_detection_count') or 0)
-                except (KeyError, ValueError):
-                    logger.warning("Skipping invalid result CSV row ending at line %d", reader.line_num)
-                    continue
+            for timestamp, row_data in iter_comparison_rows(csvfile, image_id):
                 row_data['model_a_detections'] = []
                 row_data['model_b_detections'] = []
                 row_data['original_unique_filename'] = os.path.basename(row_data.get('original_filepath', ''))
